@@ -1,10 +1,13 @@
 "use client";
 
+import React, { useState } from "react";
 import { motion } from "framer-motion";
 import { Glitch } from "./Glitch";
 import { CategoryChips } from "./CategoryChips";
 
 export function NotFound({ onCategorySelect }: { onCategorySelect: (cat: string) => void }) {
+  const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  
   return (
     <div 
       className="relative flex flex-col items-center justify-center min-h-[60vh] overflow-hidden w-full"
@@ -36,8 +39,11 @@ export function NotFound({ onCategorySelect }: { onCategorySelect: (cat: string)
           transition={{ delay: 1, duration: 0.8 }}
           className="w-full"
         >
-          <p className="font-mono text-[9px] text-[#555] mb-4 tracking-[3px]">SUGGESTED CLASSIFICATIONS</p>
-          <CategoryChips onSelect={onCategorySelect} />
+          <CategoryChips 
+            onSelect={onCategorySelect} 
+            activeCategory={activeCategory}
+            setActiveCategory={setActiveCategory}
+          />
         </motion.div>
       </div>
 

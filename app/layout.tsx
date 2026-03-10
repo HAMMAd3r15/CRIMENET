@@ -32,6 +32,13 @@ const spaceMono = Space_Mono({
 export const metadata: Metadata = {
   title: "CRIMENET // CLASSIFIED DATABASE",
   description: "Historical true crime AI research platform.",
+  robots: {
+    index: true,
+    follow: true,
+  },
+  other: {
+    'X-Frame-Options': 'SAMEORIGIN',
+  },
 };
 
 export default function RootLayout({
