@@ -1,163 +1,139 @@
-import { NextResponse } from 'next/server';
-import Groq from 'groq-sdk';
-import { systemPrompt } from '@/lib/prompts';
-
-const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
-});
+import Groq from 'groq-sdk'
+import { NextRequest } from 'next/server'
 
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>()
 
 function rateLimit(ip: string): boolean {
   const now = Date.now()
-  const windowMs = 60 * 1000 // 1 minute
+  const windowMs = 60 * 1000
   const maxRequests = 20
-
   const record = rateLimitMap.get(ip)
-
   if (!record || now > record.resetTime) {
     rateLimitMap.set(ip, { count: 1, resetTime: now + windowMs })
     return true
   }
-
-  if (record.count >= maxRequests) {
-    return false
-  }
-
+  if (record.count >= maxRequests) return false
   record.count++
   return true
-}
-
-// Clean up old entries every 5 minutes to prevent memory leak
-if (typeof setInterval !== 'undefined') {
-  setInterval(() => {
-    const now = Date.now()
-    rateLimitMap.forEach((value, key) => {
-      if (now > value.resetTime) rateLimitMap.delete(key)
-    })
-  }, 5 * 60 * 1000)
-}
-
-const MAX_NAME_LENGTH = 100
-const ALLOWED_PATTERN = /^[a-zA-Z0-9\s\-'.]+$/
-
-function validateInput(name: string): { valid: boolean; error?: string } {
-  if (!name || typeof name !== 'string') {
-    return { valid: false, error: 'Name is required' }
-  }
-
-  const trimmed = name.trim()
-
-  if (trimmed.length === 0) {
-    return { valid: false, error: 'Name cannot be empty' }
-  }
-
-  if (trimmed.length > MAX_NAME_LENGTH) {
-    return { valid: false, error: 'Name too long' }
-  }
-
-  if (!ALLOWED_PATTERN.test(trimmed)) {
-    return { valid: false, error: 'Invalid characters in name' }
-  }
-
-  // Block obvious prompt injection attempts
-  const BLOCKED_PATTERNS = [
-    /ignore\s+(all\s+)?previous/i,
-    /system\s*prompt/i,
-    /you\s+are\s+now/i,
-    /forget\s+your/i,
-    /new\s+instructions/i,
-    /jailbreak/i,
-    /<script/i,
-    /javascript:/i,
-    /data:/i,
-    /\{\{.*\}\}/,
-    /\$\{.*\}/,
-  ]
-
-  for (const pattern of BLOCKED_PATTERNS) {
-    if (pattern.test(trimmed)) {
-      return { valid: false, error: 'Invalid input' }
-    }
-  }
-
-  return { valid: true }
 }
 
 const apiHeaders = {
   'Content-Type': 'application/json',
   'X-Content-Type-Options': 'nosniff',
-  'Cache-Control': 'no-store, no-cache, must-revalidate',
+  'Cache-Control': 'no-store',
 }
 
-export async function GET() {
-  return new Response('Method not allowed', { status: 405 })
-}
-
-export async function POST(req: Request) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    || req.headers.get('x-real-ip')
-    || 'unknown'
-
-  if (!rateLimit(ip)) {
-    return new Response(
-      JSON.stringify({ error: 'Too many requests. Try again later.' }),
-      { status: 429, headers: apiHeaders }
-    )
-  }
-
+export async function POST(req: NextRequest) {
   try {
+    // Rate limiting
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+      || 'unknown'
+
+    if (!rateLimit(ip)) {
+      return new Response(
+        JSON.stringify({ error: 'Too many requests. Try again later.' }),
+        { status: 429, headers: apiHeaders }
+      )
+    }
+
+    // Parse body
+    const body = await req.json()
+    const { name, wikiText } = body
+
+    // Validate
+    if (!name || typeof name !== 'string' || name.trim().length === 0) {
+      return new Response(
+        JSON.stringify({ error: 'Name is required' }),
+        { status: 400, headers: apiHeaders }
+      )
+    }
+
+    if (name.trim().length > 100) {
+      return new Response(
+        JSON.stringify({ error: 'Name too long' }),
+        { status: 400, headers: apiHeaders }
+      )
+    }
+
+    // Check API key exists
     const apiKey = process.env.GROQ_API_KEY
     if (!apiKey) {
-      console.error('GROQ_API_KEY is not configured')
+      console.error('GROQ_API_KEY is not set')
       return new Response(
         JSON.stringify({ error: 'Service unavailable' }),
         { status: 503, headers: apiHeaders }
       )
     }
 
-    const body = await req.json();
-    const { name, wikiText } = body;
+    // Initialize Groq INSIDE the handler (not at module level)
+    const groq = new Groq({ apiKey })
 
-    const validation = validateInput(name)
-    if (!validation.valid) {
+    const safeWikiText = typeof wikiText === 'string'
+      ? wikiText.slice(0, 4000)
+      : ''
+
+    const systemPrompt = `You are CrimeNet, a historical crime research AI.
+Respond ONLY with valid JSON. No markdown, no backticks, no extra text.
+Use this exact structure:
+{
+  "found": true,
+  "name": "Full Name",
+  "born": "Birth date or Unknown",
+  "died": "Death date, N/A, or Alive",
+  "nationality": "Country",
+  "classification": "SERIAL KILLER or CARTEL BOSS or CULT LEADER or WAR CRIMINAL or MOB BOSS or MASS MURDERER",
+  "victims": "Number or Unknown",
+  "origin": "2-3 paragraph narrative about early life.",
+  "firstCrime": "1-2 paragraph narrative about first crime.",
+  "pattern": "2 paragraph narrative about criminal methods.",
+  "investigation": "1-2 paragraph narrative about the investigation.",
+  "capture": "1-2 paragraph narrative about capture or lack thereof.",
+  "end": "1 paragraph about their ultimate fate.",
+  "legacy": "1-2 paragraph narrative about cultural impact."
+}
+Write like a true crime author. Gripping, specific, factual.
+Never glorify. If not a historical criminal, return: {"found": false}`
+
+    const completion = await groq.chat.completions.create({
+      model: 'llama-3.3-70b-versatile',
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: `Research subject: "${name.trim()}"\n\nWikipedia data:\n${safeWikiText || 'No data found.'}`
+        }
+      ],
+      max_tokens: 1500,
+      temperature: 0.7,
+    })
+
+    const raw = completion.choices[0]?.message?.content || ''
+    const clean = raw.replace(/```json|```/g, '').trim()
+
+    let profileData
+    try {
+      profileData = JSON.parse(clean)
+    } catch {
       return new Response(
-        JSON.stringify({ error: validation.error }),
-        { status: 400, headers: apiHeaders }
+        JSON.stringify({ error: 'Failed to parse response' }),
+        { status: 500, headers: apiHeaders }
       )
     }
 
-    // Also cap wikiText length
-    const safeWikiText = typeof wikiText === 'string'
-      ? wikiText.slice(0, 5000)
-      : ''
+    return new Response(
+      JSON.stringify(profileData),
+      { status: 200, headers: apiHeaders }
+    )
 
-    const completion = await groq.chat.completions.create({
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { 
-          role: 'user', 
-          content: `Investigate this subject: ${name}\n\nHere is some background information from public records to cross-reference:\n${safeWikiText || 'No public records found.'}` 
-        }
-      ],
-      model: 'llama-3.3-70b-versatile',
-      temperature: 0.7,
-      max_tokens: 3000,
-      response_format: { type: 'json_object' }
-    });
-
-    const output = completion.choices[0]?.message?.content;
-    if (!output) {
-      throw new Error("No response from AI model");
-    }
-
-    const json = JSON.parse(output);
-    return new Response(JSON.stringify(json), { headers: apiHeaders });
-  } catch (error: unknown) {
-    console.error("Investigation failed:", error);
+  } catch (error) {
+    console.error('Investigation error:', error)
     return new Response(
       JSON.stringify({ error: 'Investigation failed. Try again.' }),
       { status: 500, headers: apiHeaders }
     )
   }
+}
+
+export async function GET() {
+  return new Response('Method not allowed', { status: 405 })
 }
