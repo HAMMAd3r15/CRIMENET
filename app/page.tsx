@@ -42,7 +42,11 @@ export default function Home() {
           })
         });
 
-        if (!res.ok) throw new Error("API Route Failed");
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => ({}));
+          console.error("API Error:", res.status, errorData);
+          throw new Error(`API Route Failed: ${res.status} ${JSON.stringify(errorData)}`);
+        }
         const json = (await res.json()) as ProfileData;
 
         // Overlay photo from wiki since AI cannot fetch images

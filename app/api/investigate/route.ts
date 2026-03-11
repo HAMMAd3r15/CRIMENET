@@ -24,6 +24,7 @@ const apiHeaders = {
 }
 
 export async function POST(req: NextRequest) {
+  console.log('API: Received investigation request');
   try {
     // Rate limiting
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -58,9 +59,9 @@ export async function POST(req: NextRequest) {
     // Check API key exists
     const apiKey = process.env.GROQ_API_KEY
     if (!apiKey) {
-      console.error('GROQ_API_KEY is not set')
+      console.error('SERVER ERROR: GROQ_API_KEY is not set')
       return new Response(
-        JSON.stringify({ error: 'Service unavailable' }),
+        JSON.stringify({ error: 'Service unavailable: Missing API Key' }),
         { status: 503, headers: apiHeaders }
       )
     }
@@ -125,10 +126,13 @@ Never glorify. If not a historical criminal, return: {"found": false}`
       { status: 200, headers: apiHeaders }
     )
 
-  } catch (error) {
-    console.error('Investigation error:', error)
+  } catch (error: any) {
+    console.error('SERVER ERROR: Investigation failed:', error)
     return new Response(
-      JSON.stringify({ error: 'Investigation failed. Try again.' }),
+      JSON.stringify({ 
+        error: 'Investigation failed', 
+        details: error?.message || 'Unknown error'
+      }),
       { status: 500, headers: apiHeaders }
     )
   }

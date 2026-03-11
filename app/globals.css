@@ -19,7 +19,6 @@
   box-sizing: border-box; 
   margin: 0; 
   padding: 0;
-  cursor: none !important;
 }
 
 html { 
@@ -30,7 +29,6 @@ body {
   background: var(--bg); 
   color: var(--text); 
   overflow-x: hidden;
-  cursor: none; /* Hide default cursor */
 }
 
 ::selection { 

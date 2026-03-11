@@ -4,7 +4,6 @@ import "./globals.css";
 import { Noise } from "@/components/Noise";
 import { Scanlines } from "@/components/Scanlines";
 import { StaticBurst } from "@/components/StaticBurst";
-import Cursor from "@/components/Cursor";
 import { CornerBleeds } from "@/components/CornerBleeds";
 
 const bebasNeue = Bebas_Neue({
@@ -59,7 +58,6 @@ export default function RootLayout({
         />
         
         <CornerBleeds />
-        <Cursor />
         <Noise />
         <Scanlines />
         <StaticBurst />
