@@ -9,7 +9,6 @@ import { triggerStaticBurst } from "@/components/StaticBurst";
 import { LoadingState } from "@/components/LoadingState";
 import { ProfileView } from "@/components/ProfileView";
 import { NotFound } from "@/components/NotFound";
-import { fetchWikipedia } from "@/lib/wikipedia";
 import { ProfileData } from "@/types/profile";
 
 export default function Home() {
@@ -31,15 +30,10 @@ export default function Home() {
       setProfileData(null);
       
       try {
-        const wikiData = await fetchWikipedia(query);
-        
         const res = await fetch("/api/investigate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ 
-            name: query, 
-            wikiText: wikiData?.extract || "" 
-          })
+          body: JSON.stringify({ name: query })
         });
 
         if (!res.ok) {
@@ -48,11 +42,6 @@ export default function Home() {
           throw new Error(`API Route Failed: ${res.status} ${JSON.stringify(errorData)}`);
         }
         const json = (await res.json()) as ProfileData;
-
-        // Overlay photo from wiki since AI cannot fetch images
-        if (wikiData?.photoUrl) {
-          json.photoUrl = wikiData.photoUrl;
-        }
 
         triggerStaticBurst();
         

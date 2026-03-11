@@ -1,5 +1,6 @@
 import Groq from 'groq-sdk'
 import { NextRequest } from 'next/server'
+import { fetchWikipedia } from '@/lib/wikipedia'
 
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>()
 
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
 
     // Parse body
     const body = await req.json()
-    const { name, wikiText } = body
+    const { name } = body
 
     // Validate
     if (!name || typeof name !== 'string' || name.trim().length === 0) {
@@ -49,12 +50,13 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    if (name.trim().length > 100) {
-      return new Response(
-        JSON.stringify({ error: 'Name too long' }),
-        { status: 400, headers: apiHeaders }
-      )
-    }
+    // Server-side Wikipedia fetch
+    const wikiData = await fetchWikipedia(name).catch(err => {
+      console.error('API ERROR: Wikipedia fetch failed:', err)
+      return null
+    })
+
+    const safeWikiText = wikiData?.extract || ''
 
     // Check API key exists
     const apiKey = process.env.GROQ_API_KEY
@@ -69,12 +71,9 @@ export async function POST(req: NextRequest) {
     // Initialize Groq INSIDE the handler (not at module level)
     const groq = new Groq({ apiKey })
 
-    const safeWikiText = typeof wikiText === 'string'
-      ? wikiText.slice(0, 4000)
-      : ''
-
     const systemPrompt = `You are CrimeNet, a historical crime research AI.
-Respond ONLY with valid JSON. No markdown, no backticks, no extra text.
+Respond ONLY with strictly valid JSON. 
+DO NOT include any markdown formatting, backticks, or conversational preamble/postamble.
 Use this exact structure:
 {
   "found": true,
@@ -95,30 +94,66 @@ Use this exact structure:
 Write like a true crime author. Gripping, specific, factual.
 Never glorify. If not a historical criminal, return: {"found": false}`
 
-    const completion = await groq.chat.completions.create({
-      model: 'llama-3.3-70b-versatile',
-      messages: [
-        { role: 'system', content: systemPrompt },
-        {
-          role: 'user',
-          content: `Research subject: "${name.trim()}"\n\nWikipedia data:\n${safeWikiText || 'No data found.'}`
+    // Retry logic for Groq
+    let completion
+    let attempts = 0
+    const maxAttempts = 3
+    while (attempts < maxAttempts) {
+      try {
+        completion = await groq.chat.completions.create({
+          model: 'llama-3.3-70b-versatile',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            {
+              role: 'user',
+              content: `Research subject: "${name.trim()}"\n\nWikipedia data:\n${safeWikiText || 'No data found.'}`
+            }
+          ],
+          max_tokens: 1500,
+          temperature: 0.7,
+        })
+        break // Success!
+      } catch (err: any) {
+        attempts++
+        console.warn(`API WARN: Groq connection attempt ${attempts} failed:`, err.message)
+        if (attempts >= maxAttempts) {
+          throw new Error('Groq connection failed after multiple attempts.')
         }
-      ],
-      max_tokens: 1500,
-      temperature: 0.7,
-    })
+        // Wait 1s before retry
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+    }
 
-    const raw = completion.choices[0]?.message?.content || ''
-    const clean = raw.replace(/```json|```/g, '').trim()
+    const raw = completion?.choices[0]?.message?.content || ''
+    
+    // Robust extraction: find the first { and last }
+    let clean = raw.trim()
+    const firstBrace = clean.indexOf('{')
+    const lastBrace = clean.lastIndexOf('}')
+    
+    if (firstBrace !== -1 && lastBrace !== -1) {
+      clean = clean.slice(firstBrace, lastBrace + 1)
+    }
 
     let profileData
     try {
       profileData = JSON.parse(clean)
-    } catch {
+    } catch (parseError) {
+      console.error('API ERROR: Failed to parse AI response.')
+      console.error('RAW RESPONSE:', raw)
+      
       return new Response(
-        JSON.stringify({ error: 'Failed to parse response' }),
+        JSON.stringify({ 
+          error: 'Failed to parse response',
+          details: 'The AI provided an invalid data format.'
+        }),
         { status: 500, headers: apiHeaders }
       )
+    }
+
+    // Attach wiki photo if found
+    if (profileData.found && wikiData?.photoUrl) {
+      profileData.photoUrl = wikiData.photoUrl
     }
 
     return new Response(
